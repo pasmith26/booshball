@@ -685,7 +685,7 @@ function fmt(ms){
 /* ---------- sound ---------- */
 let ac = null, verb = null;
 function audio(){ try{ if(!ac){ ac = new (window.AudioContext||window.webkitAudioContext)(); } if(ac.state==='suspended') ac.resume(); }catch(e){} return ac; }
-function unlock(){ const c = audio(); if(!c) return; const ok=()=>{ if(document.body.classList.contains('needsound')){ document.body.classList.remove('needsound'); try{ pushState(); }catch(e){} } }; if(c.state==='running') ok(); else c.resume().then(ok).catch(()=>{}); }
+function unlock(){ const c = audio(); if(!c) return; const ok=()=>{ keepAwake(); if(document.body.classList.contains('needsound')){ document.body.classList.remove('needsound'); try{ pushState(); }catch(e){} } }; if(c.state==='running') ok(); else c.resume().then(ok).catch(()=>{}); }
 /* a short arena-style echo so sounds feel like they are in a big room */
 function room(c){
   if(verb) return verb;
@@ -708,7 +708,31 @@ function loadClips(){
     set.forEach(x=>{ x.preload = 'auto'; x.addEventListener('ended', ()=>dropLive(x)); try{ x.load(); }catch(e){} });
     POOL[k] = set; });
 }
+const BUF = {}, WLIVE = []; window.__bbWLive = WLIVE; window.__bbBuf = BUF;
+function decodeClips(){
+  const c = audio(); if(!c || !c.decodeAudioData) return;
+  CLIPS.forEach(k=>{ const el = document.getElementById('clip-' + k); if(!el) return;
+    try{ const s = el.getAttribute('src'), b = atob(s.slice(s.indexOf(',') + 1)), u = new Uint8Array(b.length);
+      for(let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+      c.decodeAudioData(u.buffer).then(buf=>{ BUF[k] = buf; }, ()=>{});
+    }catch(e){} });
+}
+/* keep the speakers awake: an inaudible hum stops HDMI / TV audio dozing off and clipping the start of a sound */
+let hum = null;
+function keepAwake(){
+  const c = ac; if(!c || hum || c.state !== 'running') return;
+  try{ const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 40; g.gain.value = .0004; o.connect(g); g.connect(c.destination); o.start(); hum = o; }catch(e){}
+}
 function playClip(k, vol){
+  const c = ac, buf = BUF[k];
+  if(c && buf && c.state === 'running'){ try{
+    const s = c.createBufferSource(), g = c.createGain(); s.buffer = buf; g.gain.value = Math.max(0, Math.min(1, vol || 1));
+    s.connect(g); g.connect(c.destination); s.start();
+    WLIVE.push(s); s.onended = ()=>{ const i = WLIVE.indexOf(s); if(i >= 0) WLIVE.splice(i, 1); try{ g.disconnect(); }catch(e){} };
+    return true; }catch(e){} }
+  return playPool(k, vol);
+}
+function playPool(k, vol){
   const set = POOL[k]; if(!set) return false;
   const a = set.find(x=>x.paused || x.ended) || set.reduce((o,x)=> (x.currentTime > o.currentTime ? x : o), set[0]);
   try{ a.pause(); a.currentTime = 0; }catch(e){}
@@ -719,7 +743,7 @@ function playClip(k, vol){
 const FXKEYS = {'1':'horn','2':'boo','3':'wild','4':'save','5':'change','b':'buzzer','0':'stop'};
 let lastHorn = 0;
 function fx(k){
-  if(k==='stop'){ LIVE.splice(0).forEach(a=>{ try{ a.pause(); a.currentTime = 0; }catch(e){} }); try{ speechSynthesis.cancel(); }catch(e){} return; }
+  if(k==='stop'){ LIVE.splice(0).forEach(a=>{ try{ a.pause(); a.currentTime = 0; }catch(e){} }); WLIVE.splice(0).forEach(s=>{ try{ s.stop(); }catch(e){} }); try{ speechSynthesis.cancel(); }catch(e){} return; }
   if(!S.sound) return;
   if(k==='horn'){ lastHorn = Date.now(); horn('goal'); }
   else playClip(k);
@@ -865,20 +889,25 @@ function celebrate(k){
 let fireRaf = 0;
 function fireBurst(ms){
   const c = $('#fire'); if(!c) return;
-  const W = c.width = innerWidth, H = c.height = innerHeight, x = c.getContext('2d');
+  const W = c.width = Math.round(innerWidth/2), H = c.height = Math.round(innerHeight/2), x = c.getContext('2d');
   const P = [], t0 = performance.now(), cols = ['255,200,60','255,130,20','230,60,15','160,25,10'];
+  let prev = t0, carry = 0;
   cancelAnimationFrame(fireRaf);
   (function frame(now){
-    const el = now - t0, live = el < ms, rate = live ? (el < 500 ? 34 : 16) : 0;
-    for(let i=0;i<rate;i++){
+    const el = now - t0, f = Math.min(4, Math.max(.25, (now - prev) / 16.67)), live = el < ms; prev = now;
+    if(el > ms + 1500){ x.clearRect(0,0,W,H); return; }
+    carry += live ? (el < 500 ? 34 : 16) * f : 0;
+    while(carry >= 1 && P.length < 240){ carry -= 1;
       const side = Math.random() < .18, lx = Math.random() < .5;
-      P.push({ x: side ? (lx ? 0 : W) : Math.random()*W, y: side ? H*(.35+Math.random()*.65) : H + 20,
-        vx: side ? (lx?1:-1)*(2+Math.random()*4) : (Math.random()-.5)*1.6, vy: -(H/90)*(.6+Math.random()*1.1),
+      P.push({ x: side ? (lx ? 0 : W) : Math.random()*W, y: side ? H*(.35+Math.random()*.65) : H + 10,
+        vx: side ? (lx?1:-1)*(2+Math.random()*4)/2 : (Math.random()-.5)*.8, vy: -(H/90)*(.6+Math.random()*1.1),
         r: H*(.03+Math.random()*.07), life: 0, max: 50+Math.random()*45 });
     }
+    if(carry >= 1) carry = 0;
     x.clearRect(0,0,W,H); x.globalCompositeOperation = 'lighter';
+    const damp = Math.pow(.985, f);
     for(let i=P.length-1;i>=0;i--){
-      const p = P[i]; p.life++; p.x += p.vx + Math.sin((p.life+i)*.15)*.8; p.y += p.vy; p.vy *= .985; p.r *= .985;
+      const p = P[i]; p.life += f; p.x += (p.vx + Math.sin((p.life+i)*.15)*.4) * f; p.y += p.vy * f; p.vy *= damp; p.r *= damp;
       const k = p.life/p.max; if(k >= 1){ P.splice(i,1); continue; }
       const col = cols[Math.min(3, Math.floor(k*4))], a = (1-k)*.42;
       const g = x.createRadialGradient(p.x,p.y,0,p.x,p.y,p.r);
@@ -1148,7 +1177,7 @@ if(window.__bbHosted && window.BBLink){
 })();
 
 /* ---------- boot ---------- */
-buildModals(); loadClips(); load(); render(); wake(); remoteStatus();
+buildModals(); loadClips(); load(); render(); wake(); remoteStatus(); decodeClips();
 const fitAll = ()=> $$('.tname').forEach(fitName);
 fitAll(); window.addEventListener('resize', fitAll); if(document.fonts) document.fonts.ready.then(fitAll);
 document.addEventListener('mousemove', wake);
