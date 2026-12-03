@@ -1170,7 +1170,7 @@ setInterval(remoteStatus, 5000);
 if(window.__bbHosted && window.BBLink){
   roomState = 'relay';
   let secret = window.BBLink.boardSecret();
-  const base = location.origin + location.pathname;
+  const base = location.origin + location.pathname + '?v=' + window.BB_VER;  /* the version stops a phone using an old cached copy */
   REMOTE_URL = base + '#r-' + secret; $('#rlink').value = REMOTE_URL;
   $('#blink').value = base + '#b-' + secret;
   document.body.classList.add('hosted');
