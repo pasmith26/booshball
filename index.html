@@ -224,7 +224,8 @@ body.idle #remchip{opacity:.35}
 #gateqr{display:none;position:absolute;right:3vw;bottom:4vh;flex-direction:column;align-items:center;gap:1vh;font-size:2vh;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ice-dim)}
 body.hosted #gateqr{display:flex}
 #cornerqr{display:none;position:fixed;right:1.6vw;top:calc(1.6vh + 52px);z-index:56;flex-direction:column;align-items:center;gap:6px;font-size:13px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--ice-dim)}
-body.hosted:not(.hasremote):not(.started) #cornerqr{display:flex}
+body.hosted:not(.hasremote) #cornerqr{display:flex}
+body.hosted.hasremote.qrpeek #cornerqr{display:flex}
 #cornerqr .gq{padding:6px;border-radius:10px;background:#fff;width:132px;height:132px}
 #cornerqr .gq img,#cornerqr .gq canvas{width:120px;height:120px}
 #gateqr .gq{padding:8px;border-radius:12px;background:#fff;width:166px;height:166px}
@@ -868,7 +869,6 @@ function render(){
   else if(S.remaining === S.periodLen) st.textContent = S.periods > 1 ? 'Period ' + S.period + ' \u00b7 ready' : '';
   else st.textContent = 'Paused';
   document.body.classList.toggle('muted', !S.sound);
-  if(S.running) document.body.classList.add('started');
   const pb = $('#playbtn'); pb.innerHTML = S.running ? '&#10074;&#10074; Pause' : '&#9654; Start'; pb.classList.toggle('on', S.running);
   refreshModals();
   pushState();
@@ -1133,13 +1133,13 @@ function pushState(){
     if(key !== lastPubKey || now - lastPub > 10000){ lastPubKey = key; lastPub = now; LINK.pubState(s); }
   }
 }
-/* one phone controls the board at a time: the first phone to tap takes control; another phone must press
-   "Take control"; control frees up by itself 45 s after the controlling phone goes quiet. The keyboard always works. */
+/* one phone controls the board at a time: the first phone to tap takes control and keeps it until another
+   phone presses "Take control". The keyboard always works. */
 function remoteCmd(c, a, id, dev){
   if(typeof id === 'string'){ if(seen.has(id)) return; seen.add(id); }
   dev = typeof dev === 'string' ? dev.slice(0, 16) : '';
   const now = Date.now();
-  if(c === 'claim' || !CTL || CTL === dev || now - ctlSeen > 45000){
+  if(c === 'claim' || !CTL || CTL === dev){
     if(CTL !== dev && dev) toast('Phone remote: new phone in control', 2500);
     CTL = dev; ctlSeen = now;
   } else { pushState(); return; }
@@ -1198,7 +1198,9 @@ if(window.__bbHosted && window.BBLink){
 buildModals(); loadClips(); load(); render(); wake(); remoteStatus(); decodeClips();
 const fitAll = ()=> $$('.tname').forEach(fitName);
 fitAll(); window.addEventListener('resize', fitAll); if(document.fonts) document.fonts.ready.then(fitAll);
-document.addEventListener('mousemove', wake);
+let peekT = 0;
+document.addEventListener('mousemove', e=>{ wake(); const on = e.clientX > innerWidth - 300 && e.clientY < 330; document.body.classList.toggle('qrpeek', on); clearTimeout(peekT); if(on) peekT = setTimeout(()=>document.body.classList.remove('qrpeek'), 20000); });
+document.addEventListener('mouseleave', ()=> document.body.classList.remove('qrpeek'));
 document.body.classList.add('needsound');
 requestAnimationFrame(loop); setInterval(tick, 250);
 window.addEventListener('beforeunload', save);
@@ -1237,7 +1239,7 @@ function draw(){
   const conn = $('#r_conn'); conn.classList.toggle('ok', up && fresh());
   let label;
   if(noCode) label = 'Not paired';
-  else if(RELAY) label = !link ? 'Connecting' : !up ? 'Sending by backup relay' : fresh() ? 'Connected to scoreboard' : 'Waiting for the scoreboard';
+  else if(RELAY) label = !link ? 'Connecting' : !up ? 'Sending by backup relay' : fresh() ? (board.ctl === DEV ? 'Connected \u00b7 you are in control' : board.ctl ? 'Connected' : 'Connected \u00b7 tap anything to take control') : 'Waiting for the scoreboard';
   else label = !RM ? 'Not connected' : !up ? 'Connecting' : board ? 'Connected to scoreboard' : 'Waiting for the scoreboard';
   conn.querySelector('span').textContent = label;
   if(noCode) help('Scan the QR code on the scoreboard to pair this phone.');
