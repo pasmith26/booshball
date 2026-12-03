@@ -779,7 +779,7 @@ function dispatch(cmd, arg){
   switch(cmd){
     case 'toggle':
       if(S.remaining <= 0){
-        if(S.period < S.periods){ advancePeriod(); toast('Period ' + S.period + ' ready \u00b7 press Start', 3000); }
+        if(S.period < S.periods){ advancePeriod(); S.running = true; last = performance.now(); }
         else { toast('Full time \u00b7 press R for a new game', 3000); return; }
       }
       else { S.running = !S.running; last = performance.now(); ended = false; }
@@ -801,7 +801,7 @@ function dispatch(cmd, arg){
     case 'name': S[arg.side].name = (String(arg.v||'').trim().toUpperCase() || (arg.side==='home'?'LEFT':'RIGHT')).slice(0,18); break;
     case 'color': S[arg.side].color = arg.v; break;
     case 'opt': if(arg && arg.k in DEFAULTS) S[arg.k] = !!arg.v; break;
-    case 'newgame': clearTimeout(ftT); S.home.score = 0; S.away.score = 0; S.period = 1; S.running = false; S.remaining = S.periodLen; ended = false; clearTimeout(advT); armUntil = 0; closeOver(); break;
+    case 'newgame': clearTimeout(ftT); fx('stop'); S.home.score = 0; S.away.score = 0; S.period = 1; S.running = false; S.remaining = S.periodLen; ended = false; clearTimeout(advT); armUntil = 0; closeOver(); break;
   }
   save(); render();
 }
@@ -810,7 +810,7 @@ let advT = 0;
 function advancePeriod(){ clearTimeout(advT); if(S.period < S.periods) S.period++; S.remaining = S.periodLen; S.running = false; ended = false; }
 /* new game needs two presses within 3 seconds, so a stray press never wipes the score */
 let armUntil = 0, ftT = 0;
-function askNewGame(){ dispatch('newgame'); toast('New game', 1500); }
+function askNewGame(){ if(S.running){ toast('Stop the clock first, then New game', 2500); return; } dispatch('newgame'); toast('New game', 1500); }
 let toastT = 0;
 function toast(msg, ms){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(()=>t.classList.remove('show'), ms||2500); }
 
@@ -994,7 +994,7 @@ $('#s_new').onclick = ()=>{
   b.classList.add('armed'); b.textContent = 'Tap again to reset scores'; clearTimeout(armTimer); armTimer = setTimeout(disarm, 3000);
 };
 function openModal(id){ closeModals(); disarm(); refreshModals(); $(id).classList.add('open'); }
-function closeModals(){ $$('.modal').forEach(m=>m.classList.remove('open')); }
+function closeModals(){ $$('.modal').forEach(m=>m.classList.remove('open')); const a = document.activeElement; if(a && a !== document.body && a.blur) a.blur(); }
 function anyModal(){ return !!document.querySelector('.modal.open'); }
 
 /* ---------- buttons ---------- */
@@ -1050,10 +1050,11 @@ document.addEventListener('keydown', e=>{
   const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
   if(anyModal() && (e.key === 'Escape' || e.key === 'Enter')){ e.preventDefault(); closeModals(); return; }
   if(typing) return;
-  if($('#over').classList.contains('show')){ closeOver(); if(e.key !== ' ' && e.key.toLowerCase() !== 'r') return; }
+  if($('#over').classList.contains('show')) closeOver();
   if(e.metaKey || e.ctrlKey || e.altKey) return;
   unlock();
-  const k = e.key.toLowerCase(), sh = e.shiftKey;
+  const np = /^Numpad([0-5])$/.exec(e.code || '');
+  const k = np ? np[1] : e.key.toLowerCase(), sh = e.shiftKey;
   if(FXKEYS[k]){ e.preventDefault(); if(!e.repeat) fx(FXKEYS[k]); return; }
   const map = {
     ' ':['toggle'], 'q':['goal','home'], 'a':['undo','home'], 'w':['goal','away'], 's':['undo','away'], 'p':['goal','away'], 'l':['undo','away'],
@@ -1074,7 +1075,9 @@ document.addEventListener('keydown', e=>{
 let idleT = 0;
 function overControls(){ return [...$$('#controls .grp')].some(g=>g.matches(':hover')); }
 function wake(){ document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(()=>{ if(!overControls() && !anyModal()) document.body.classList.add('idle'); else wake(); }, 1200); }
-document.addEventListener('mousedown', unlock);
+let swallowClick = false;
+document.addEventListener('mousedown', e=>{ if(document.body.classList.contains('needsound') && !e.target.closest('#fsbtn')){ swallowClick = true; setTimeout(()=>{ swallowClick = false; }, 1000); } unlock(); }, true);
+document.addEventListener('click', e=>{ if(swallowClick){ swallowClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener('touchstart', unlock, {passive:true});
 
 /* ---------- phone remote, board side: claude.ai room, or the website relay ---------- */
